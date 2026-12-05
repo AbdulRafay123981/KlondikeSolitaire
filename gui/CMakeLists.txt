@@ -11,8 +11,20 @@ add_executable(KlondikeGUI
     main.cpp
     MainWindow.h
     MainWindow.cpp
+    TerminalFrame.h
+    TerminalFrame.cpp
+    TerminalGeometry.h
     ../src/Deck.cpp
     ../src/GameBoard.cpp
+)
+
+# Terminal background artwork, compiled into the executable.
+# Available at runtime as :/terminal/terminal_background.png
+qt_add_resources(KlondikeGUI terminal_assets
+    PREFIX "/terminal"
+    BASE "resources"
+    FILES resources/terminal_background.png
+    OPTIONS -no-compress
 )
 
 target_include_directories(KlondikeGUI PRIVATE

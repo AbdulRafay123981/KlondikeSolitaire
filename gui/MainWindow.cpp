@@ -1,27 +1,205 @@
 #include "MainWindow.h"
 
+#include "TerminalFrame.h"
+
+#include <QApplication>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFont>
+#include <QFrame>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPalette>
 #include <QPushButton>
+#include <QScreen>
+#include <QStyleHints>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
+#include <functional>
+
+// --------------------------------------------------
+// Draggable card button
+// --------------------------------------------------
+
+class CardButton : public QPushButton {
+public:
+  using DropHandler = std::function<void(const QString &)>;
+
+  CardButton(const QString &text, const QString &source, DropHandler handler,
+             QWidget *parent = nullptr)
+      : QPushButton(text, parent), source_(source),
+        handler_(std::move(handler)) {
+    setAcceptDrops(true);
+    setCursor(source_.isEmpty() ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+  }
+
+protected:
+  void mousePressEvent(QMouseEvent *event) override {
+    dragged_ = false;
+
+    if (event->button() == Qt::LeftButton) {
+      pressPosition_ = event->position().toPoint();
+    }
+
+    QPushButton::mousePressEvent(event);
+  }
+
+  void mouseMoveEvent(QMouseEvent *event) override {
+    if (!source_.isEmpty() && (event->buttons() & Qt::LeftButton) &&
+        (event->position().toPoint() - pressPosition_).manhattanLength() >=
+            QApplication::startDragDistance()) {
+
+      dragged_ = true;
+
+      QDrag *drag = new QDrag(this);
+      QMimeData *mime = new QMimeData();
+
+      mime->setText(source_);
+      drag->setMimeData(mime);
+
+      drag->exec(Qt::MoveAction);
+      return;
+    }
+
+    QPushButton::mouseMoveEvent(event);
+  }
+
+  void mouseReleaseEvent(QMouseEvent *event) override {
+    if (dragged_) {
+      dragged_ = false;
+      event->accept();
+      return;
+    }
+
+    QPushButton::mouseReleaseEvent(event);
+  }
+
+  void dragEnterEvent(QDragEnterEvent *event) override {
+    if (event->mimeData()->hasText()) {
+      event->acceptProposedAction();
+    }
+  }
+
+  void dropEvent(QDropEvent *event) override {
+    if (event->mimeData()->hasText() && handler_) {
+      handler_(event->mimeData()->text());
+      event->acceptProposedAction();
+    }
+  }
+
+private:
+  QString source_;
+  DropHandler handler_;
+  QPoint pressPosition_;
+  bool dragged_ = false;
+};
+
+// --------------------------------------------------
+// Drop area for empty tableau columns
+// --------------------------------------------------
+
+class DropArea : public QWidget {
+public:
+  using DropHandler = std::function<void(const QString &)>;
+
+  DropArea(DropHandler handler, QWidget *parent = nullptr)
+      : QWidget(parent), handler_(std::move(handler)) {
+    setAcceptDrops(true);
+  }
+
+protected:
+  void dragEnterEvent(QDragEnterEvent *event) override {
+    if (event->mimeData()->hasText()) {
+      event->acceptProposedAction();
+    }
+  }
+
+  void dropEvent(QDropEvent *event) override {
+    if (event->mimeData()->hasText() && handler_) {
+      handler_(event->mimeData()->text());
+      event->acceptProposedAction();
+    }
+  }
+
+private:
+  DropHandler handler_;
+};
+
+// --------------------------------------------------
+// Main window
+// --------------------------------------------------
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+
   board.initialize();
 
   buildInterface();
   refresh();
 
   setWindowTitle("Klondike Solitaire");
-  resize(900, 720);
+
+  // Provisional window sizing for the terminal frame (GUI milestone 1). The
+  // artwork is letterboxed to any window shape, so only a sensible default and
+  // a floor are needed. The final minimum size is decided together with the
+  // scalable layout in milestone 2.
+  QSize initialSize(1600, 900);
+  if (const QScreen *screen = QGuiApplication::primaryScreen()) {
+    const QSize available = screen->availableGeometry().size();
+    const double fit =
+        std::min({1.0, 0.92 * available.width() / initialSize.width(),
+                  0.92 * available.height() / initialSize.height()});
+    initialSize = QSize(qRound(initialSize.width() * fit),
+                        qRound(initialSize.height() * fit));
+  }
+  resize(initialSize);
+  setMinimumSize(960, 540);
 }
 
 void MainWindow::buildInterface() {
   QWidget *central = new QWidget(this);
-  QVBoxLayout *mainLayout = new QVBoxLayout(central);
+  central->setObjectName("gameTable");
 
-  // Game controls
+  central->setStyleSheet(R"(
+        QWidget#gameTable {
+            background-color: #176b43;
+        }
+
+        QPushButton {
+            background-color: #e8e8e8;
+            color: #222222;
+            border: 1px solid #a4b5a9;
+            border-radius: 5px;
+            padding: 7px 14px;
+            font-size: 13px;
+        }
+
+        QPushButton:hover {
+            background-color: #ffffff;
+        }
+
+        QPushButton:checked {
+            background-color: #d6eadc;
+            border: 2px solid #f4d35e;
+        }
+
+        QLabel {
+            color: #ffffff;
+            font-size: 14px;
+        }
+    )");
+
+  QVBoxLayout *mainLayout = new QVBoxLayout(central);
+  mainLayout->setContentsMargins(22, 18, 22, 18);
+  mainLayout->setSpacing(22);
+
+  // Toolbar
   QHBoxLayout *controls = new QHBoxLayout();
 
   QPushButton *newGameButton = new QPushButton("New Game");
@@ -64,15 +242,19 @@ void MainWindow::buildInterface() {
 
   // Stock, waste and foundations
   QHBoxLayout *piles = new QHBoxLayout();
+  piles->setSpacing(12);
 
   stockButton = new QPushButton();
-  wasteButton = new QPushButton();
+  wasteButton = new CardButton("", "waste", [this](const QString &source) {
+    handleTableauDrop(source, -1);
+  });
 
-  stockButton->setFixedSize(76, 104);
-  wasteButton->setFixedSize(76, 104);
+  stockButton->setFixedSize(88, 124);
+  wasteButton->setFixedSize(88, 124);
 
   piles->addWidget(stockButton);
   piles->addWidget(wasteButton);
+
   piles->addStretch();
 
   connect(stockButton, &QPushButton::clicked, this,
@@ -82,9 +264,12 @@ void MainWindow::buildInterface() {
           [this]() { wasteClicked(); });
 
   for (int suit = 0; suit < 4; ++suit) {
-    foundationButtons[suit] = new QPushButton();
-    foundationButtons[suit]->setFixedSize(76, 104);
+    foundationButtons[suit] =
+        new CardButton("", "", [this, suit](const QString &source) {
+          handleFoundationDrop(source, suit);
+        });
 
+    foundationButtons[suit]->setFixedSize(88, 124);
     piles->addWidget(foundationButtons[suit]);
 
     connect(foundationButtons[suit], &QPushButton::clicked, this,
@@ -93,21 +278,42 @@ void MainWindow::buildInterface() {
 
   mainLayout->addLayout(piles);
 
-  // Seven tableau columns
+  // Tableau
   tableauWidget = new QWidget();
   tableauLayout = new QGridLayout(tableauWidget);
-  tableauLayout->setAlignment(Qt::AlignTop);
-  tableauLayout->setHorizontalSpacing(12);
+
+  tableauLayout->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+  tableauLayout->setHorizontalSpacing(15);
   tableauLayout->setVerticalSpacing(0);
+  tableauLayout->setContentsMargins(0, 0, 0, 0);
 
   mainLayout->addWidget(tableauWidget);
   mainLayout->addStretch();
 
+  // Status
   statusLabel = new QLabel("Welcome to Klondike!");
+  statusLabel->setStyleSheet("color: #e5f3e9;"
+                             "font-size: 14px;"
+                             "font-weight: bold;"
+                             "padding: 6px;");
+
   mainLayout->addWidget(statusLabel);
 
-  setCentralWidget(central);
+  // Host the game inside the CRT area of the terminal frame. The game keeps
+  // its existing fixed-pixel layout, so it is clipped by the screen area until
+  // the scalable layout of milestone 2.
+  frame = new TerminalFrame(this);
+
+  QVBoxLayout *hostLayout = new QVBoxLayout(frame->contentHost());
+  hostLayout->setContentsMargins(0, 0, 0, 0);
+  hostLayout->addWidget(central);
+
+  setCentralWidget(frame);
 }
+
+// --------------------------------------------------
+// Card appearance
+// --------------------------------------------------
 
 QString MainWindow::cardText(const Card &card) const {
   if (!card.isFaceUp()) {
@@ -155,26 +361,27 @@ QString MainWindow::cardText(const Card &card) const {
 }
 
 QString MainWindow::cardStyle(const Card &card, bool selected) const {
-  QString color = "black";
-
-  if (card.isFaceUp() &&
-      (card.getSuit() == Suit::Hearts || card.getSuit() == Suit::Diamonds)) {
-    color = "#c62828";
-  }
-
-  QString border = selected ? "3px solid #f5c542" : "1px solid #333333";
+  QString border = selected ? "3px solid #f4d35e" : "1px solid #333333";
 
   if (!card.isFaceUp()) {
     return "QPushButton {"
            "background-color: #244f91;"
+           "background-image: repeating-linear-gradient("
+           "45deg, #244f91, #244f91 7px, #315f9f 7px, #315f9f 10px);"
            "color: white;"
            "border: " +
            border +
            ";"
-           "border-radius: 7px;"
-           "font-size: 30px;"
+           "border-radius: 9px;"
+           "font-size: 35px;"
+           "font-weight: bold;"
            "}";
   }
+
+  QString color =
+      (card.getSuit() == Suit::Hearts || card.getSuit() == Suit::Diamonds)
+          ? "#c62828"
+          : "#171717";
 
   return "QPushButton {"
          "background-color: #fffdf5;"
@@ -184,40 +391,50 @@ QString MainWindow::cardStyle(const Card &card, bool selected) const {
          "border: " +
          border +
          ";"
-         "border-radius: 7px;"
-         "font-size: 22px;"
+         "border-radius: 9px;"
+         "font-size: 25px;"
          "font-weight: bold;"
          "}";
 }
+
+// --------------------------------------------------
+// Refresh interface
+// --------------------------------------------------
 
 void MainWindow::refresh() {
   // Stock
   if (board.getStockSize() > 0) {
     stockButton->setText("◆\n" + QString::number(board.getStockSize()));
+
     stockButton->setStyleSheet("background-color: #244f91;"
                                "color: white;"
-                               "border: 2px solid white;"
-                               "border-radius: 7px;"
-                               "font-size: 22px;");
+                               "border: 2px solid #dce8f8;"
+                               "border-radius: 9px;"
+                               "font-size: 23px;"
+                               "font-weight: bold;");
   } else {
-    stockButton->setText("Recycle");
-    stockButton->setStyleSheet("background-color: #315b3b;"
-                               "color: white;"
-                               "border: 1px dashed white;"
-                               "border-radius: 7px;");
+    stockButton->setText("↻");
+
+    stockButton->setStyleSheet("background-color: #176b43;"
+                               "color: #d9f0df;"
+                               "border: 2px dashed #b5d5bf;"
+                               "border-radius: 9px;"
+                               "font-size: 30px;");
   }
 
   // Waste
   if (board.getWasteSize() > 0) {
     Card *card = board.getWasteTop();
+
     wasteButton->setText(cardText(*card));
     wasteButton->setStyleSheet(cardStyle(*card, wasteSelected));
   } else {
     wasteButton->setText("Waste");
-    wasteButton->setStyleSheet("background-color: #315b3b;"
-                               "color: white;"
-                               "border: 1px dashed white;"
-                               "border-radius: 7px;");
+    wasteButton->setStyleSheet("background-color: #176b43;"
+                               "color: #cce5d3;"
+                               "border: 2px dashed #b5d5bf;"
+                               "border-radius: 9px;"
+                               "font-size: 15px;");
   }
 
   // Foundations
@@ -228,36 +445,47 @@ void MainWindow::refresh() {
 
     if (count > 0) {
       const Card &card = board.getFoundationCard(suit, count - 1);
+
       foundationButtons[suit]->setText(cardText(card));
       foundationButtons[suit]->setStyleSheet(cardStyle(card));
     } else {
       foundationButtons[suit]->setText(suitNames[suit]);
-      foundationButtons[suit]->setStyleSheet("background-color: #315b3b;"
-                                             "color: white;"
-                                             "border: 1px dashed white;"
-                                             "border-radius: 7px;"
-                                             "font-size: 26px;");
+
+      QString color = suit < 2 ? "#ffb6b6" : "#e4eee7";
+
+      foundationButtons[suit]->setStyleSheet("background-color: #176b43;"
+                                             "color: " +
+                                             color +
+                                             ";"
+                                             "border: 2px dashed #b5d5bf;"
+                                             "border-radius: 9px;"
+                                             "font-size: 30px;");
     }
   }
 
   refreshTableau();
 
-  if (wasteSelected) {
+  if (board.hasWon()) {
+    statusLabel->setText("Congratulations! You won!");
+  } else if (wasteSelected) {
     statusLabel->setText(
-        "Waste selected. Choose a tableau column or foundation.");
+        "Waste selected — move it to a tableau pile or foundation.");
   } else if (selectedColumn >= 0) {
-    statusLabel->setText("Tableau card selected. Choose a destination.");
+    statusLabel->setText(
+        "Card selected — choose a destination or drag it there.");
   } else {
-    statusLabel->setText("Select a card, then select where to move it.");
+    statusLabel->setText(
+        "Drag cards to move them, or click a card and its destination.");
   }
 }
 
 void MainWindow::refreshTableau() {
-  // Remove the previous column widgets.
+  // Remove old columns.
   while (QLayoutItem *item = tableauLayout->takeAt(0)) {
     if (QWidget *widget = item->widget()) {
-      widget->deleteLater();
+      delete widget;
     }
+
     delete item;
   }
 
@@ -265,29 +493,49 @@ void MainWindow::refreshTableau() {
     int count = board.getTableauSize(column);
 
     QWidget *columnWidget = new QWidget(tableauWidget);
-    columnWidget->setFixedWidth(78);
+    columnWidget->setFixedWidth(90);
 
-    int height = count == 0 ? 110 : 110 + (count - 1) * 27;
+    int height = count == 0 ? 126 : 126 + (count - 1) * 30;
+
     columnWidget->setFixedHeight(height);
 
     if (count == 0) {
-      QPushButton *emptyButton = new QPushButton(columnWidget);
-      emptyButton->setGeometry(0, 0, 76, 104);
-      emptyButton->setText("K");
-      emptyButton->setStyleSheet("background-color: #315b3b;"
-                                 "color: #d9e6d8;"
-                                 "border: 1px dashed white;"
-                                 "border-radius: 7px;");
+      DropArea *emptyArea = new DropArea(
+          [this, column](const QString &source) {
+            handleTableauDrop(source, column);
+          },
+          columnWidget);
 
-      connect(emptyButton, &QPushButton::clicked, this,
-              [this, column]() { tableauClicked(column, -1); });
+      emptyArea->setGeometry(0, 0, 88, 124);
+
+      emptyArea->setStyleSheet("background-color: rgba(10, 55, 34, 0.35);"
+                               "border: 2px dashed #b5d5bf;"
+                               "border-radius: 9px;");
+
     } else {
-      for (int position = 0; position < count; ++position) {
+
+      // Create cards from bottom to top so the exposed card
+      // (position 0) is drawn last and remains visible.
+      for (int position = count - 1; position >= 0; --position) {
         Card &card = board.getTableauCard(column, position);
 
-        QPushButton *cardButton = new QPushButton(columnWidget);
-        cardButton->setGeometry(0, position * 27, 76, 104);
-        cardButton->setText(cardText(card));
+        int y = (count - 1 - position) * 30;
+
+        QString source;
+
+        if (card.isFaceUp()) {
+          source = "tableau|" + QString::number(column) + "|" +
+                   QString::number(position);
+        }
+
+        CardButton *cardButton = new CardButton(
+            cardText(card), source,
+            [this, column](const QString &dragSource) {
+              handleTableauDrop(dragSource, column);
+            },
+            columnWidget);
+
+        cardButton->setGeometry(0, y, 88, 124);
 
         bool selected =
             selectedColumn == column && selectedPosition == position;
@@ -304,11 +552,19 @@ void MainWindow::refreshTableau() {
   }
 }
 
+// --------------------------------------------------
+// Selection
+// --------------------------------------------------
+
 void MainWindow::clearSelection() {
   selectedColumn = -1;
   selectedPosition = -1;
   wasteSelected = false;
 }
+
+// --------------------------------------------------
+// Game actions
+// --------------------------------------------------
 
 void MainWindow::stockClicked() {
   GameBoard previous = board;
@@ -340,20 +596,20 @@ void MainWindow::wasteClicked() {
 }
 
 void MainWindow::tableauClicked(int column, int position) {
-  // A selected waste card is moving to this column.
   if (wasteSelected) {
     GameBoard previous = board;
 
     if (board.moveWasteToTableau(column)) {
       history.record(previous);
       clearSelection();
-      refresh();
+    } else {
+      statusLabel->setText("That move isn't legal.");
     }
 
+    refresh();
     return;
   }
 
-  // A selected tableau sequence is moving to this column.
   if (selectedColumn >= 0) {
     if (selectedColumn == column) {
       clearSelection();
@@ -361,10 +617,12 @@ void MainWindow::tableauClicked(int column, int position) {
       GameBoard previous = board;
 
       if (board.moveTableauSequence(selectedColumn, selectedPosition, column)) {
+
         history.record(previous);
         clearSelection();
       } else {
-        // Failed move: select the newly clicked card instead.
+        statusLabel->setText("That move isn't legal.");
+
         if (position >= 0 &&
             board.getTableauCard(column, position).isFaceUp()) {
           selectedColumn = column;
@@ -377,8 +635,8 @@ void MainWindow::tableauClicked(int column, int position) {
     return;
   }
 
-  // Select a face-up tableau card.
   if (position >= 0 && board.getTableauCard(column, position).isFaceUp()) {
+
     selectedColumn = column;
     selectedPosition = position;
     refresh();
@@ -390,17 +648,118 @@ void MainWindow::foundationClicked(int suit) {
   bool success = false;
 
   if (wasteSelected) {
-    success = board.moveWasteToFoundation();
+    Card *card = board.getWasteTop();
+
+    if (card && static_cast<int>(card->getSuit()) == suit) {
+      success = board.moveWasteToFoundation();
+    }
   } else if (selectedColumn >= 0 && selectedPosition == 0) {
-    success = board.moveTableauToFoundation(selectedColumn);
+    Card &card = board.getTableauCard(selectedColumn, 0);
+
+    if (static_cast<int>(card.getSuit()) == suit) {
+      success = board.moveTableauToFoundation(selectedColumn);
+    }
   }
 
   if (success) {
     history.record(previous);
     clearSelection();
     refresh();
+  } else {
+    statusLabel->setText("That foundation move isn't legal.");
   }
 }
+
+// --------------------------------------------------
+// Drag-and-drop
+// --------------------------------------------------
+
+bool MainWindow::performDrop(const QString &source, int destination,
+                             bool foundation) {
+
+  GameBoard previous = board;
+  bool success = false;
+
+  QStringList parts = source.split('|');
+
+  if (parts.isEmpty()) {
+    return false;
+  }
+
+  if (parts[0] == "waste") {
+    Card *card = board.getWasteTop();
+
+    if (!card) {
+      return false;
+    }
+
+    if (foundation) {
+      if (static_cast<int>(card->getSuit()) == destination) {
+        success = board.moveWasteToFoundation();
+      }
+    } else {
+      success = board.moveWasteToTableau(destination);
+    }
+
+  } else if (parts[0] == "tableau" && parts.size() == 3) {
+    bool colOk = false;
+    bool posOk = false;
+
+    int sourceColumn = parts[1].toInt(&colOk);
+    int sourcePosition = parts[2].toInt(&posOk);
+
+    if (!colOk || !posOk || sourceColumn < 0 || sourceColumn >= 7 ||
+        sourcePosition < 0 ||
+        sourcePosition >= board.getTableauSize(sourceColumn)) {
+      return false;
+    }
+
+    if (foundation) {
+      if (sourcePosition == 0) {
+        Card &card = board.getTableauCard(sourceColumn, 0);
+
+        if (static_cast<int>(card.getSuit()) == destination) {
+          success = board.moveTableauToFoundation(sourceColumn);
+        }
+      }
+    } else {
+      success =
+          board.moveTableauSequence(sourceColumn, sourcePosition, destination);
+    }
+  }
+
+  if (success) {
+    history.record(previous);
+    clearSelection();
+    refresh();
+  } else {
+    statusLabel->setText("That move isn't legal.");
+  }
+
+  return success;
+}
+
+void MainWindow::handleTableauDrop(const QString &source, int column) {
+
+  if (column < 0 || column >= 7) {
+    return;
+  }
+
+  performDrop(source, column, false);
+}
+
+void MainWindow::handleFoundationDrop(const QString &source, int suit) {
+
+  if (suit < 0 || suit >= 4) {
+    return;
+  }
+
+  performDrop(source, suit, true);
+}
+
+// --------------------------------------------------
+// New game, undo and redo
+// --------------------------------------------------
 
 void MainWindow::newGame() {
   board.initialize();
