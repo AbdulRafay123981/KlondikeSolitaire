@@ -37,6 +37,7 @@ protected:
 private:
   void recalculate();
   void rebuildScaledBackground(Qt::TransformationMode mode);
+  void rebuildScaledGlassOverlay(Qt::TransformationMode mode);
 
   QWidget *host = nullptr;
   QLabel *glassOverlay = nullptr;
@@ -44,6 +45,8 @@ private:
 
   QPixmap background;
   QPixmap scaledBackground;
+  QPixmap glassReflection;
+  QPixmap scaledGlassReflection;
   qreal scaledForRatio = 0.0;
 
   QRect artArea;
