@@ -3,7 +3,6 @@
 #include "TerminalGeometry.h"
 
 #include <QColor>
-#include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QDebug>
 #include <QPainter>
@@ -14,6 +13,7 @@
 namespace {
 
 const char *const BackgroundResource = ":/terminal/terminal_background.png";
+const char *const GlassOverlayResource = ":/terminal/Overlay.png";
 
 // While the window is being resized the background is rescaled with a cheap
 // filter; this long after the last resize it is rescaled smoothly.
@@ -42,24 +42,26 @@ TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
   host->setAttribute(Qt::WA_TranslucentBackground);
   host->setAutoFillBackground(false);
 
-  // A second, translucent copy of the artwork sits above the game widgets.
-  // This recreates the CRT glass reflections without blocking mouse input.
+  // The reflection-only PNG sits above the game widgets. Its own alpha
+  // channel controls the glare strength, so no extra opacity effect is needed.
   glassOverlay = new QLabel(this);
   glassOverlay->setObjectName("terminalGlassOverlay");
   glassOverlay->setAttribute(Qt::WA_TransparentForMouseEvents);
   glassOverlay->setAttribute(Qt::WA_TranslucentBackground);
   glassOverlay->setStyleSheet("background: transparent; border: none;");
-  auto *glassEffect = new QGraphicsOpacityEffect(glassOverlay);
-  glassEffect->setOpacity(0.14);
-  glassOverlay->setGraphicsEffect(glassEffect);
   glassOverlay->setScaledContents(false);
+
+  if (!glassReflection.load(GlassOverlayResource)) {
+    qWarning() << "TerminalFrame: could not load" << GlassOverlayResource
+               << "- the game will be shown without glass reflections.";
+  }
 
   smoothTimer = new QTimer(this);
   smoothTimer->setSingleShot(true);
   smoothTimer->setInterval(SmoothDelayMs);
   connect(smoothTimer, &QTimer::timeout, this, [this]() {
     rebuildScaledBackground(Qt::SmoothTransformation);
-    if (glassOverlay) glassOverlay->setPixmap(scaledBackground);
+    rebuildScaledGlassOverlay(Qt::SmoothTransformation);
     update();
   });
 
@@ -78,7 +80,7 @@ TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
   recalculate();
   host->setGeometry(contentArea);
   glassOverlay->setGeometry(artArea);
-  glassOverlay->setPixmap(scaledBackground);
+  rebuildScaledGlassOverlay(Qt::SmoothTransformation);
   glassOverlay->raise();
 }
 
@@ -116,6 +118,23 @@ void TerminalFrame::rebuildScaledBackground(Qt::TransformationMode mode) {
   scaledForRatio = ratio;
 }
 
+void TerminalFrame::rebuildScaledGlassOverlay(Qt::TransformationMode mode) {
+  if (glassReflection.isNull() || artArea.isEmpty()) {
+    scaledGlassReflection = QPixmap();
+    glassOverlay->clear();
+    return;
+  }
+
+  // Fit the reflection layer to the exact same artwork rectangle as the
+  // background. This also accommodates a slightly different source width.
+  const qreal ratio = devicePixelRatioF();
+  const QSize target = artArea.size() * ratio;
+  scaledGlassReflection =
+      glassReflection.scaled(target, Qt::IgnoreAspectRatio, mode);
+  scaledGlassReflection.setDevicePixelRatio(ratio);
+  glassOverlay->setPixmap(scaledGlassReflection);
+}
+
 void TerminalFrame::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
 
@@ -136,7 +155,8 @@ void TerminalFrame::resizeEvent(QResizeEvent *event) {
 
   host->setGeometry(contentArea);
   glassOverlay->setGeometry(artArea);
-  glassOverlay->setPixmap(scaledBackground);
+  rebuildScaledGlassOverlay(first ? Qt::SmoothTransformation
+                                  : Qt::FastTransformation);
   glassOverlay->raise();
 }
 
