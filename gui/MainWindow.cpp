@@ -60,6 +60,8 @@ public:
     setCursor(source_.isEmpty() ? Qt::PointingHandCursor : Qt::OpenHandCursor);
   }
 
+  const QString &dragSource() const { return source_; }
+
 protected:
   void paintEvent(QPaintEvent *) override {
     const QString label = text();
@@ -158,12 +160,68 @@ protected:
       mime->setText(source_);
       drag->setMimeData(mime);
 
-      // QPushButton's default drag has no visual representation. Capture this
-      // card after its custom paintEvent so the actual card follows the cursor.
-      const QPixmap cardPixmap = grab();
-      drag->setPixmap(cardPixmap);
-      drag->setHotSpot(pressPosition_);
+      // In Klondike, dragging a face-up card also drags every valid card
+      // stacked beneath it. Build one transparent image from those card
+      // widgets so the whole sequence follows the cursor like classic
+      // Windows Solitaire.
+      QWidget *column = parentWidget();
+      QRect sequenceBounds = geometry();
+      QList<CardButton *> sequenceCards;
+      const QStringList sourceParts = source_.split('|');
+      bool sourceColumnOk = false;
+      bool sourcePositionOk = false;
+      const int sourceColumn =
+          sourceParts.size() == 3 ? sourceParts[1].toInt(&sourceColumnOk) : -1;
+      const int sourcePosition =
+          sourceParts.size() == 3 ? sourceParts[2].toInt(&sourcePositionOk) : -1;
 
+      if (column && sourceParts.size() == 3 &&
+          sourceParts[0] == "tableau" && sourceColumnOk &&
+          sourcePositionOk) {
+        const auto buttons = column->findChildren<QPushButton *>(
+            QString(), Qt::FindDirectChildrenOnly);
+        for (QPushButton *button : buttons) {
+          auto *cardButton = dynamic_cast<CardButton *>(button);
+          if (!cardButton) continue;
+          const QStringList parts = cardButton->dragSource().split('|');
+          if (parts.size() != 3 || parts[0] != "tableau") continue;
+          bool colOk = false;
+          bool posOk = false;
+          const int col = parts[1].toInt(&colOk);
+          const int pos = parts[2].toInt(&posOk);
+          if (colOk && posOk && col == sourceColumn &&
+              pos >= sourcePosition) {
+            sequenceCards.append(cardButton);
+            sequenceBounds = sequenceBounds.united(cardButton->geometry());
+          }
+        }
+      }
+
+      if (sequenceCards.isEmpty()) {
+        sequenceCards.append(this);
+      }
+
+      QPixmap dragPixmap(sequenceBounds.size());
+      dragPixmap.fill(Qt::transparent);
+      QPainter dragPainter(&dragPixmap);
+      dragPainter.setRenderHint(QPainter::Antialiasing);
+
+      // Draw from the visually highest card to the lowest so the same
+      // overlap order as the tableau is preserved in the drag image.
+      std::sort(sequenceCards.begin(), sequenceCards.end(),
+                [](const CardButton *a, const CardButton *b) {
+                  return a->y() < b->y();
+                });
+      for (CardButton *cardButton : sequenceCards) {
+        dragPainter.drawPixmap(
+            cardButton->geometry().topLeft() - sequenceBounds.topLeft(),
+            cardButton->grab());
+      }
+      dragPainter.end();
+
+      drag->setPixmap(dragPixmap);
+      drag->setHotSpot(geometry().topLeft() - sequenceBounds.topLeft() +
+                       pressPosition_);
       drag->exec(Qt::MoveAction);
       return;
     }
