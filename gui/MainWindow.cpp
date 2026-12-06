@@ -73,11 +73,11 @@ protected:
       QPainter painter(this);
       painter.setRenderHint(QPainter::Antialiasing);
       const QRectF r = rect().adjusted(1, 1, -1, -1);
-      painter.setPen(QPen(QColor("#9bc9a8"), std::max(1, width() / 90)));
-      painter.setBrush(QColor("#103d2b"));
+      painter.setPen(QPen(QColor("#52785d"), std::max(1, width() / 90)));
+      painter.setBrush(QColor("#0b211a"));
       painter.drawRoundedRect(r, std::max<qreal>(3.0, width() * 0.07),
                               std::max<qreal>(3.0, width() * 0.07));
-      painter.setPen(QColor("#b9dfc2"));
+      painter.setPen(QColor("#a7c99b"));
       QFont f = painter.font();
       f.setPixelSize(std::max(9, width() / 5));
       f.setBold(true);
@@ -93,12 +93,12 @@ protected:
     clip.addRoundedRect(r, radius, radius);
     painter.setClipPath(clip);
     if (label == "◆") {
-      painter.fillRect(r, QColor("#092b20"));
-      painter.setPen(QPen(QColor("#1c6244"), std::max(1, width() / 24)));
+      painter.fillRect(r, QColor("#102d22"));
+      painter.setPen(QPen(QColor("#244d35"), std::max(1, width() / 24)));
       const int step = std::max(8, width() / 4);
       for (int x = -height(); x < width() + height(); x += step)
         painter.drawLine(x, 0, x + height(), height());
-      painter.setPen(QPen(QColor("#8bc69b"), std::max(1, width() / 70)));
+      painter.setPen(QPen(QColor("#789b65"), std::max(1, width() / 70)));
       painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), radius, radius);
       return;
     }
@@ -106,9 +106,9 @@ protected:
     const QString rank = parts.value(0);
     const QString suit = parts.value(1);
     const bool red = suit == "♥" || suit == "♦";
-    const QColor ink = red ? QColor("#b52f43") : QColor("#153c2c");
-    painter.fillRect(r, QColor("#dcebdc"));
-    painter.setPen(QPen(QColor("#315b43"), std::max(1, width() / 90)));
+    const QColor ink = red ? QColor("#a94b3d") : QColor("#183b2a");
+    painter.fillRect(r, QColor("#ded8bd"));
+    painter.setPen(QPen(QColor("#59664a"), std::max(1, width() / 90)));
     painter.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius);
     const int cornerFont = std::max(9, width() / 5);
     QFont corner = painter.font();
@@ -602,31 +602,38 @@ void MainWindow::applyLayout() {
 QString MainWindow::tableStyleSheet() const {
   return QString(R"(
         QWidget#gameTable {
-            background-color: #176b43;
+            background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #071912, stop:0.48 #10291e, stop:1 #081b15);
+            border: 1px solid #34513a;
         }
 
         QPushButton {
-            background-color: #123d2c;
-            color: #c5e3ce;
-            border: 1px solid #56876a;
+            background-color: #10271d;
+            color: #a9c99b;
+            border: 1px solid #526b48;
             border-radius: %1px;
             padding: %2px %3px;
             font-size: %4px;
         }
 
         QPushButton:hover {
-            background-color: #1b573b;
-            color: #effff2;
+            background-color: #1b3827;
+            color: #d6e6b9;
+            border-color: #8aa66c;
+        }
+
+        QPushButton:pressed {
+            background-color: #07140f;
         }
 
         QPushButton:checked {
-            background-color: #285d3d;
-            color: #f0f4c8;
-            border: 1px solid #d2bd69;
+            background-color: #263c28;
+            color: #e1c879;
+            border: 1px solid #c2a65a;
         }
 
         QLabel {
-            color: #ffffff;
+            color: #b9d39e;
             font-size: %5px;
         }
     )")
@@ -638,10 +645,13 @@ QString MainWindow::tableStyleSheet() const {
 }
 
 QString MainWindow::statusStyleSheet() const {
-  return QString("color: #e5f3e9;"
+  return QString("color: #c6d6a0;"
                  "font-size: %1px;"
                  "font-weight: bold;"
-                 "padding: %2px;")
+                 "padding: %2px;"
+                 "background-color: rgba(5, 18, 12, 150);"
+                 "border: 1px solid #354d35;"
+                 "border-radius: 3px;")
       .arg(metrics.statusFontPx)
       .arg(metrics.statusPadding);
 }
