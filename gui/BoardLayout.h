@@ -30,7 +30,7 @@ constexpr double ColumnGapRatio = 0.16;   // gap between columns / card width
 constexpr double SideMarginRatio = 0.02;  // of content width
 constexpr double VerticalMarginRatio = 0.02; // of content height
 constexpr double RowGapRatio = 0.06;      // between rows / card height
-constexpr double CardScaleFactor = 0.90;  // leave more breathing room in the CRT
+constexpr double CardScaleFactor = 0.84;  // leave more breathing room in the CRT
 
 // Text and controls.
 constexpr double FontRatio = 0.12;        // control font / card height
