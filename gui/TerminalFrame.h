@@ -5,6 +5,7 @@
 #include <QRect>
 #include <QWidget>
 
+class QLabel;
 class QPaintEvent;
 class QResizeEvent;
 class QTimer;
@@ -38,6 +39,7 @@ private:
   void rebuildScaledBackground(Qt::TransformationMode mode);
 
   QWidget *host = nullptr;
+  QLabel *glassOverlay = nullptr;
   QTimer *smoothTimer = nullptr;
 
   QPixmap background;
