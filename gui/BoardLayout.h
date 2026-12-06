@@ -42,9 +42,9 @@ constexpr double StatusHeightFactor = 2.0;   // status row height / font
 // the card height. "Preferred" is used when there is plenty of room, "soft"
 // is the readable floor, "hard" is the last resort for very long columns.
 constexpr double FaceDownPreferred = 0.12;
-constexpr double FaceUpPreferred = 0.26;
+constexpr double FaceUpPreferred = 0.21;
 constexpr double FaceDownSoft = 0.06;
-constexpr double FaceUpSoft = 0.16;
+constexpr double FaceUpSoft = 0.17;
 constexpr double FaceDownHard = 0.035;
 constexpr double FaceUpHard = 0.09;
 
