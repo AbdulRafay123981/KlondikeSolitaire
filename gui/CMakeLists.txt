@@ -19,12 +19,14 @@ add_executable(KlondikeGUI
     ../src/GameBoard.cpp
 )
 
-# Terminal background artwork, compiled into the executable.
-# Available at runtime as :/terminal/terminal_background.png
+# Terminal artwork and the transparent CRT reflection layer, compiled in.
+# Available at runtime as :/terminal/terminal_background.png and :/terminal/Overlay.png
 qt_add_resources(KlondikeGUI terminal_assets
     PREFIX "/terminal"
     BASE "resources"
-    FILES resources/terminal_background.png
+    FILES
+        resources/terminal_background.png
+        resources/Overlay.png
     OPTIONS -no-compress
 )
 
