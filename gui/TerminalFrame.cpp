@@ -140,11 +140,11 @@ void TerminalFrame::resizeEvent(QResizeEvent *event) {
 
   recalculate();
 
-  if (!background.isNull()) {
-    // The first picture is drawn smoothly. After that a cheap scaling keeps up
-    // with a resize drag, and a smooth one follows when the resizing stops.
-    const bool first = scaledBackground.isNull();
+  // The first picture is drawn smoothly. After that a cheap scaling keeps up
+  // with a resize drag, and a smooth one follows when the resizing stops.
+  const bool first = scaledBackground.isNull();
 
+  if (!background.isNull()) {
     rebuildScaledBackground(first ? Qt::SmoothTransformation
                                   : Qt::FastTransformation);
 
