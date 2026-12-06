@@ -160,13 +160,12 @@ protected:
       mime->setText(source_);
       drag->setMimeData(mime);
 
-      // In Klondike, dragging a face-up card also drags every valid card
-      // stacked beneath it. Build one transparent image from those card
-      // widgets so the whole sequence follows the cursor like classic
-      // Windows Solitaire.
+      // A tableau card's logical sequence is this card plus every card
+      // with a greater stack position. Collect CardButton objects directly
+      // from the column's QObject child list; do not search via QPushButton,
+      // because Qt's typed child search can omit this locally-declared subclass
+      // when it has no Q_OBJECT macro.
       QWidget *column = parentWidget();
-      QRect sequenceBounds = geometry();
-      QList<CardButton *> sequenceCards;
       const QStringList sourceParts = source_.split('|');
       bool sourceColumnOk = false;
       bool sourcePositionOk = false;
@@ -175,20 +174,24 @@ protected:
       const int sourcePosition =
           sourceParts.size() == 3 ? sourceParts[2].toInt(&sourcePositionOk) : -1;
 
+      QList<CardButton *> sequenceCards;
+      QRect sequenceBounds = geometry();
+
       if (column && sourceParts.size() == 3 &&
           sourceParts[0] == "tableau" && sourceColumnOk &&
           sourcePositionOk) {
-        const auto buttons = column->findChildren<QPushButton *>(
-            QString(), Qt::FindDirectChildrenOnly);
-        for (QPushButton *button : buttons) {
-          auto *cardButton = dynamic_cast<CardButton *>(button);
+        for (QObject *child : column->children()) {
+          auto *cardButton = dynamic_cast<CardButton *>(child);
           if (!cardButton) continue;
+
           const QStringList parts = cardButton->dragSource().split('|');
           if (parts.size() != 3 || parts[0] != "tableau") continue;
+
           bool colOk = false;
           bool posOk = false;
           const int col = parts[1].toInt(&colOk);
           const int pos = parts[2].toInt(&posOk);
+
           if (colOk && posOk && col == sourceColumn &&
               pos >= sourcePosition) {
             sequenceCards.append(cardButton);
@@ -197,21 +200,25 @@ protected:
         }
       }
 
-      if (sequenceCards.isEmpty()) {
+      // Always include the dragged widget, even if a future widget hierarchy
+      // change means it was not found in the parent's child list.
+      if (!sequenceCards.contains(this)) {
         sequenceCards.append(this);
+        sequenceBounds = sequenceBounds.united(geometry());
       }
+
+      // Preserve the actual on-screen overlap and paint order. The deeper
+      // cards have smaller y coordinates and must be painted first.
+      std::sort(sequenceCards.begin(), sequenceCards.end(),
+                [](const CardButton *a, const CardButton *b) {
+                  return a->y() < b->y();
+                });
 
       QPixmap dragPixmap(sequenceBounds.size());
       dragPixmap.fill(Qt::transparent);
       QPainter dragPainter(&dragPixmap);
       dragPainter.setRenderHint(QPainter::Antialiasing);
 
-      // Draw from the visually highest card to the lowest so the same
-      // overlap order as the tableau is preserved in the drag image.
-      std::sort(sequenceCards.begin(), sequenceCards.end(),
-                [](const CardButton *a, const CardButton *b) {
-                  return a->y() < b->y();
-                });
       for (CardButton *cardButton : sequenceCards) {
         dragPainter.drawPixmap(
             cardButton->geometry().topLeft() - sequenceBounds.topLeft(),
