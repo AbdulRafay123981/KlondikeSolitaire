@@ -7,6 +7,7 @@
 
 class QPaintEvent;
 class QResizeEvent;
+class QTimer;
 
 // Paints the RobCo terminal artwork scaled to fit the widget while preserving
 // its aspect ratio (any spare space is dark letterbox), and keeps a child
@@ -34,9 +35,10 @@ protected:
 
 private:
   void recalculate();
-  void rebuildScaledBackground();
+  void rebuildScaledBackground(Qt::TransformationMode mode);
 
   QWidget *host = nullptr;
+  QTimer *smoothTimer = nullptr;
 
   QPixmap background;
   QPixmap scaledBackground;

@@ -3,12 +3,13 @@
 #include "TerminalFrame.h"
 
 #include <QApplication>
+#include <QDebug>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QFont>
 #include <QFrame>
-#include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -16,13 +17,29 @@
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScreen>
+#include <QShowEvent>
 #include <QStyleHints>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWindow>
 
 #include <algorithm>
 #include <functional>
+
+namespace {
+
+// When true, the computed layout and how long each relayout takes are printed
+// to the console. Meant for tuning and for reporting problems.
+constexpr bool LogLayoutMetrics = false;
+
+// After the table is resized, the board is laid out again once the size has
+// stopped changing for this long.
+constexpr int RelayoutDelayMs = 40;
+
+} // namespace
 
 // --------------------------------------------------
 // Draggable card button
@@ -133,6 +150,30 @@ private:
 };
 
 // --------------------------------------------------
+// The table the game is laid out on
+// --------------------------------------------------
+
+class GameTable : public QWidget {
+public:
+  using ResizeHandler = std::function<void()>;
+
+  explicit GameTable(ResizeHandler handler, QWidget *parent = nullptr)
+      : QWidget(parent), handler_(std::move(handler)) {}
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QWidget::resizeEvent(event);
+
+    if (handler_) {
+      handler_();
+    }
+  }
+
+private:
+  ResizeHandler handler_;
+};
+
+// --------------------------------------------------
 // Main window
 // --------------------------------------------------
 
@@ -145,62 +186,44 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
   setWindowTitle("Klondike Solitaire");
 
-  // Provisional window sizing for the terminal frame (GUI milestone 1). The
-  // artwork is letterboxed to any window shape, so only a sensible default and
-  // a floor are needed. The final minimum size is decided together with the
-  // scalable layout in milestone 2.
-  QSize initialSize(1600, 900);
+  // Window sizing comes from the artwork and the screen rather than fixed
+  // numbers: the minimum keeps the cards readable (or as large as this screen
+  // allows), and the first size fills most of the available area.
+  updateMinimumSize();
+
+  BoardLayout::Size initial{minimumWidth(), minimumHeight()};
+
   if (const QScreen *screen = QGuiApplication::primaryScreen()) {
     const QSize available = screen->availableGeometry().size();
-    const double fit =
-        std::min({1.0, 0.92 * available.width() / initialSize.width(),
-                  0.92 * available.height() / initialSize.height()});
-    initialSize = QSize(qRound(initialSize.width() * fit),
-                        qRound(initialSize.height() * fit));
+
+    initial = BoardLayout::defaultWindowSize(available.width(),
+                                             available.height(), initial);
   }
-  resize(initialSize);
-  setMinimumSize(960, 540);
+
+  resize(initial.width, initial.height);
 }
 
 void MainWindow::buildInterface() {
-  QWidget *central = new QWidget(this);
+  metrics = BoardLayout::nominalMetrics();
+
+  relayoutTimer = new QTimer(this);
+  relayoutTimer->setSingleShot(true);
+  relayoutTimer->setInterval(RelayoutDelayMs);
+  connect(relayoutTimer, &QTimer::timeout, this, [this]() { applyLayout(); });
+
+  // Everything on the table is positioned by applyLayout() from the size of
+  // the table, so the table itself uses no layouts.
+  GameTable *central = new GameTable([this]() { scheduleLayout(); }, this);
   central->setObjectName("gameTable");
+  gameTable = central;
 
-  central->setStyleSheet(R"(
-        QWidget#gameTable {
-            background-color: #176b43;
-        }
-
-        QPushButton {
-            background-color: #e8e8e8;
-            color: #222222;
-            border: 1px solid #a4b5a9;
-            border-radius: 5px;
-            padding: 7px 14px;
-            font-size: 13px;
-        }
-
-        QPushButton:hover {
-            background-color: #ffffff;
-        }
-
-        QPushButton:checked {
-            background-color: #d6eadc;
-            border: 2px solid #f4d35e;
-        }
-
-        QLabel {
-            color: #ffffff;
-            font-size: 14px;
-        }
-    )");
-
-  QVBoxLayout *mainLayout = new QVBoxLayout(central);
-  mainLayout->setContentsMargins(22, 18, 22, 18);
-  mainLayout->setSpacing(22);
+  appliedTableStyle = tableStyleSheet();
+  central->setStyleSheet(appliedTableStyle);
 
   // Toolbar
-  QHBoxLayout *controls = new QHBoxLayout();
+  controlsBar = new QWidget(central);
+  controlsLayout = new QHBoxLayout(controlsBar);
+  controlsLayout->setContentsMargins(0, 0, 0, 0);
 
   QPushButton *newGameButton = new QPushButton("New Game");
   QPushButton *undoButton = new QPushButton("Undo");
@@ -213,14 +236,12 @@ void MainWindow::buildInterface() {
   drawThreeButton->setCheckable(true);
   drawOneButton->setChecked(true);
 
-  controls->addWidget(newGameButton);
-  controls->addWidget(undoButton);
-  controls->addWidget(redoButton);
-  controls->addStretch();
-  controls->addWidget(drawOneButton);
-  controls->addWidget(drawThreeButton);
-
-  mainLayout->addLayout(controls);
+  controlsLayout->addWidget(newGameButton);
+  controlsLayout->addWidget(undoButton);
+  controlsLayout->addWidget(redoButton);
+  controlsLayout->addStretch();
+  controlsLayout->addWidget(drawOneButton);
+  controlsLayout->addWidget(drawThreeButton);
 
   connect(newGameButton, &QPushButton::clicked, this, [this]() { newGame(); });
 
@@ -241,21 +262,11 @@ void MainWindow::buildInterface() {
   });
 
   // Stock, waste and foundations
-  QHBoxLayout *piles = new QHBoxLayout();
-  piles->setSpacing(12);
-
-  stockButton = new QPushButton();
-  wasteButton = new CardButton("", "waste", [this](const QString &source) {
-    handleTableauDrop(source, -1);
-  });
-
-  stockButton->setFixedSize(88, 124);
-  wasteButton->setFixedSize(88, 124);
-
-  piles->addWidget(stockButton);
-  piles->addWidget(wasteButton);
-
-  piles->addStretch();
+  stockButton = new QPushButton(central);
+  wasteButton = new CardButton(
+      "", "waste",
+      [this](const QString &source) { handleTableauDrop(source, -1); },
+      central);
 
   connect(stockButton, &QPushButton::clicked, this,
           [this]() { stockClicked(); });
@@ -264,44 +275,25 @@ void MainWindow::buildInterface() {
           [this]() { wasteClicked(); });
 
   for (int suit = 0; suit < 4; ++suit) {
-    foundationButtons[suit] =
-        new CardButton("", "", [this, suit](const QString &source) {
+    foundationButtons[suit] = new CardButton(
+        "", "",
+        [this, suit](const QString &source) {
           handleFoundationDrop(source, suit);
-        });
-
-    foundationButtons[suit]->setFixedSize(88, 124);
-    piles->addWidget(foundationButtons[suit]);
+        },
+        central);
 
     connect(foundationButtons[suit], &QPushButton::clicked, this,
             [this, suit]() { foundationClicked(suit); });
   }
 
-  mainLayout->addLayout(piles);
-
   // Tableau
-  tableauWidget = new QWidget();
-  tableauLayout = new QGridLayout(tableauWidget);
-
-  tableauLayout->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-  tableauLayout->setHorizontalSpacing(15);
-  tableauLayout->setVerticalSpacing(0);
-  tableauLayout->setContentsMargins(0, 0, 0, 0);
-
-  mainLayout->addWidget(tableauWidget);
-  mainLayout->addStretch();
+  tableauWidget = new QWidget(central);
 
   // Status
-  statusLabel = new QLabel("Welcome to Klondike!");
-  statusLabel->setStyleSheet("color: #e5f3e9;"
-                             "font-size: 14px;"
-                             "font-weight: bold;"
-                             "padding: 6px;");
+  statusLabel = new QLabel("Welcome to Klondike!", central);
+  statusLabel->setStyleSheet(statusStyleSheet());
 
-  mainLayout->addWidget(statusLabel);
-
-  // Host the game inside the CRT area of the terminal frame. The game keeps
-  // its existing fixed-pixel layout, so it is clipped by the screen area until
-  // the scalable layout of milestone 2.
+  // Host the game inside the CRT area of the terminal frame.
   frame = new TerminalFrame(this);
 
   QVBoxLayout *hostLayout = new QVBoxLayout(frame->contentHost());
@@ -309,6 +301,191 @@ void MainWindow::buildInterface() {
   hostLayout->addWidget(central);
 
   setCentralWidget(frame);
+}
+
+// --------------------------------------------------
+// Layout and window size
+// --------------------------------------------------
+
+void MainWindow::showEvent(QShowEvent *event) {
+  QMainWindow::showEvent(event);
+
+  // The window frame is only known once the window exists.
+  updateMinimumSize();
+
+  if (!screenHooked && windowHandle()) {
+    screenHooked = true;
+
+    connect(windowHandle(), &QWindow::screenChanged, this,
+            [this](QScreen *) { updateMinimumSize(); });
+  }
+}
+
+void MainWindow::updateMinimumSize() {
+  const QScreen *currentScreen = screen();
+
+  if (!currentScreen) {
+    currentScreen = QGuiApplication::primaryScreen();
+  }
+
+  if (!currentScreen) {
+    return;
+  }
+
+  // The area a window can actually occupy: the screen without the taskbar and
+  // without the window frame.
+  const QSize available = currentScreen->availableGeometry().size();
+  const QSize frameExtra = frameGeometry().size() - geometry().size();
+
+  const BoardLayout::Size minimum = BoardLayout::minimumWindowSize(
+      available.width() - frameExtra.width(),
+      available.height() - frameExtra.height());
+
+  setMinimumSize(minimum.width, minimum.height);
+
+  if (LogLayoutMetrics) {
+    qInfo().noquote() << QString("Minimum window size %1x%2 for a %3x%4 screen")
+                             .arg(minimum.width)
+                             .arg(minimum.height)
+                             .arg(available.width())
+                             .arg(available.height());
+  }
+}
+
+void MainWindow::scheduleLayout() {
+  // The first layout happens immediately so the window never shows an unsized
+  // board. Later resizes are coalesced, so dragging a window edge does not
+  // rebuild the whole table for every mouse movement.
+  if (!layoutApplied) {
+    applyLayout();
+    return;
+  }
+
+  relayoutTimer->start();
+}
+
+void MainWindow::applyLayout() {
+  if (!gameTable) {
+    return;
+  }
+
+  const QSize size = gameTable->size();
+
+  if (size.width() < 1 || size.height() < 1) {
+    return;
+  }
+
+  QElapsedTimer timer;
+
+  if (LogLayoutMetrics) {
+    timer.start();
+  }
+
+  metrics = BoardLayout::computeMetrics(size.width(), size.height());
+
+  const QString tableStyle = tableStyleSheet();
+
+  if (tableStyle != appliedTableStyle) {
+    gameTable->setStyleSheet(tableStyle);
+    appliedTableStyle = tableStyle;
+  }
+
+  statusLabel->setStyleSheet(statusStyleSheet());
+
+  // Toolbar
+  controlsBar->setGeometry(metrics.boardLeft, metrics.controlsY,
+                           metrics.boardWidth, metrics.controlsHeight);
+  controlsLayout->setSpacing(metrics.controlSpacing);
+
+  const QList<QPushButton *> controls =
+      controlsBar->findChildren<QPushButton *>();
+
+  for (QPushButton *control : controls) {
+    control->setFixedHeight(metrics.controlsHeight);
+  }
+
+  // Stock and waste sit over the first two columns, the foundations over the
+  // last four, as in classic Klondike.
+  const QSize cardSize(metrics.cardWidth, metrics.cardHeight);
+
+  const auto pileRect = [&](int column) {
+    return QRect(QPoint(BoardLayout::columnX(metrics, column), metrics.pilesY),
+                 cardSize);
+  };
+
+  stockButton->setGeometry(pileRect(0));
+  wasteButton->setGeometry(pileRect(1));
+
+  for (int suit = 0; suit < 4; ++suit) {
+    foundationButtons[suit]->setGeometry(pileRect(3 + suit));
+  }
+
+  tableauWidget->setGeometry(metrics.boardLeft, metrics.tableauY,
+                             metrics.boardWidth, metrics.tableauHeight);
+
+  statusLabel->setGeometry(metrics.boardLeft, metrics.statusY,
+                           metrics.boardWidth, metrics.statusHeight);
+
+  refresh();
+
+  layoutApplied = true;
+
+  if (LogLayoutMetrics) {
+    qInfo().noquote()
+        << QString("Layout: content %1x%2, card %3x%4, tableau height %5, "
+                   "relayout took %6 ms")
+               .arg(size.width())
+               .arg(size.height())
+               .arg(metrics.cardWidth)
+               .arg(metrics.cardHeight)
+               .arg(metrics.tableauHeight)
+               .arg(timer.elapsed());
+  }
+}
+
+QString MainWindow::tableStyleSheet() const {
+  return QString(R"(
+        QWidget#gameTable {
+            background-color: #176b43;
+        }
+
+        QPushButton {
+            background-color: #e8e8e8;
+            color: #222222;
+            border: 1px solid #a4b5a9;
+            border-radius: %1px;
+            padding: %2px %3px;
+            font-size: %4px;
+        }
+
+        QPushButton:hover {
+            background-color: #ffffff;
+        }
+
+        QPushButton:checked {
+            background-color: #d6eadc;
+            border: 2px solid #f4d35e;
+        }
+
+        QLabel {
+            color: #ffffff;
+            font-size: %5px;
+        }
+    )")
+      .arg(metrics.controlRadius)
+      .arg(metrics.controlPaddingV)
+      .arg(metrics.controlPaddingH)
+      .arg(metrics.controlFontPx)
+      .arg(metrics.statusFontPx);
+}
+
+QString MainWindow::statusStyleSheet() const {
+  return QString("color: #e5f3e9;"
+                 "font-size: %1px;"
+                 "font-weight: bold;"
+                 "padding: %2px;")
+      .arg(metrics.statusFontPx)
+      .arg(metrics.statusPadding);
 }
 
 // --------------------------------------------------
@@ -361,7 +538,11 @@ QString MainWindow::cardText(const Card &card) const {
 }
 
 QString MainWindow::cardStyle(const Card &card, bool selected) const {
-  QString border = selected ? "3px solid #f4d35e" : "1px solid #333333";
+  QString border =
+      selected ? QString("%1px solid #f4d35e").arg(3 * metrics.borderPx)
+               : QString("%1px solid #333333").arg(metrics.borderPx);
+
+  const QString radius = QString::number(metrics.radiusPx);
 
   if (!card.isFaceUp()) {
     return "QPushButton {"
@@ -372,9 +553,14 @@ QString MainWindow::cardStyle(const Card &card, bool selected) const {
            "border: " +
            border +
            ";"
-           "border-radius: 9px;"
-           "font-size: 35px;"
+           "border-radius: " +
+           radius +
+           "px;"
+           "font-size: " +
+           QString::number(metrics.backFontPx) +
+           "px;"
            "font-weight: bold;"
+           "padding: 0px;"
            "}";
   }
 
@@ -391,9 +577,14 @@ QString MainWindow::cardStyle(const Card &card, bool selected) const {
          "border: " +
          border +
          ";"
-         "border-radius: 9px;"
-         "font-size: 25px;"
+         "border-radius: " +
+         radius +
+         "px;"
+         "font-size: " +
+         QString::number(metrics.rankFontPx) +
+         "px;"
          "font-weight: bold;"
+         "padding: 0px;"
          "}";
 }
 
@@ -406,20 +597,28 @@ void MainWindow::refresh() {
   if (board.getStockSize() > 0) {
     stockButton->setText("◆\n" + QString::number(board.getStockSize()));
 
-    stockButton->setStyleSheet("background-color: #244f91;"
-                               "color: white;"
-                               "border: 2px solid #dce8f8;"
-                               "border-radius: 9px;"
-                               "font-size: 23px;"
-                               "font-weight: bold;");
+    stockButton->setStyleSheet(QString("background-color: #244f91;"
+                                       "color: white;"
+                                       "border: %1px solid #dce8f8;"
+                                       "border-radius: %2px;"
+                                       "font-size: %3px;"
+                                       "font-weight: bold;"
+                                       "padding: 0px;")
+                                   .arg(2 * metrics.borderPx)
+                                   .arg(metrics.radiusPx)
+                                   .arg(metrics.stockFontPx));
   } else {
     stockButton->setText("↻");
 
-    stockButton->setStyleSheet("background-color: #176b43;"
-                               "color: #d9f0df;"
-                               "border: 2px dashed #b5d5bf;"
-                               "border-radius: 9px;"
-                               "font-size: 30px;");
+    stockButton->setStyleSheet(QString("background-color: #176b43;"
+                                       "color: #d9f0df;"
+                                       "border: %1px dashed #b5d5bf;"
+                                       "border-radius: %2px;"
+                                       "font-size: %3px;"
+                                       "padding: 0px;")
+                                   .arg(2 * metrics.borderPx)
+                                   .arg(metrics.radiusPx)
+                                   .arg(metrics.glyphFontPx));
   }
 
   // Waste
@@ -430,11 +629,15 @@ void MainWindow::refresh() {
     wasteButton->setStyleSheet(cardStyle(*card, wasteSelected));
   } else {
     wasteButton->setText("Waste");
-    wasteButton->setStyleSheet("background-color: #176b43;"
-                               "color: #cce5d3;"
-                               "border: 2px dashed #b5d5bf;"
-                               "border-radius: 9px;"
-                               "font-size: 15px;");
+    wasteButton->setStyleSheet(QString("background-color: #176b43;"
+                                       "color: #cce5d3;"
+                                       "border: %1px dashed #b5d5bf;"
+                                       "border-radius: %2px;"
+                                       "font-size: %3px;"
+                                       "padding: 0px;")
+                                   .arg(2 * metrics.borderPx)
+                                   .arg(metrics.radiusPx)
+                                   .arg(metrics.labelFontPx));
   }
 
   // Foundations
@@ -453,13 +656,17 @@ void MainWindow::refresh() {
 
       QString color = suit < 2 ? "#ffb6b6" : "#e4eee7";
 
-      foundationButtons[suit]->setStyleSheet("background-color: #176b43;"
-                                             "color: " +
-                                             color +
-                                             ";"
-                                             "border: 2px dashed #b5d5bf;"
-                                             "border-radius: 9px;"
-                                             "font-size: 30px;");
+      foundationButtons[suit]->setStyleSheet(
+          QString("background-color: #176b43;"
+                  "color: %1;"
+                  "border: %2px dashed #b5d5bf;"
+                  "border-radius: %3px;"
+                  "font-size: %4px;"
+                  "padding: 0px;")
+              .arg(color)
+              .arg(2 * metrics.borderPx)
+              .arg(metrics.radiusPx)
+              .arg(metrics.glyphFontPx));
     }
   }
 
@@ -481,23 +688,36 @@ void MainWindow::refresh() {
 
 void MainWindow::refreshTableau() {
   // Remove old columns.
-  while (QLayoutItem *item = tableauLayout->takeAt(0)) {
-    if (QWidget *widget = item->widget()) {
-      delete widget;
-    }
+  const QList<QWidget *> oldColumns = tableauWidget->findChildren<QWidget *>(
+      QString(), Qt::FindDirectChildrenOnly);
 
-    delete item;
+  for (QWidget *oldColumn : oldColumns) {
+    delete oldColumn;
   }
 
-  for (int column = 0; column < 7; ++column) {
+  for (int column = 0; column < BoardLayout::ColumnCount; ++column) {
     int count = board.getTableauSize(column);
 
+    // The face-down cards are the deepest ones (highest positions), drawn first
+    // at the top of the column; the rest are face-up.
+    int faceDown = 0;
+
+    for (int position = 0; position < count; ++position) {
+      if (!board.getTableauCard(column, position).isFaceUp()) {
+        ++faceDown;
+      }
+    }
+
+    const BoardLayout::Offsets offsets =
+        BoardLayout::columnOffsets(metrics, faceDown, std::max(1, count - faceDown));
+
+    int height = count == 0 ? metrics.cardHeight
+                            : BoardLayout::cardTop(offsets, faceDown, count - 1) +
+                                  metrics.cardHeight;
+
     QWidget *columnWidget = new QWidget(tableauWidget);
-    columnWidget->setFixedWidth(90);
-
-    int height = count == 0 ? 126 : 126 + (count - 1) * 30;
-
-    columnWidget->setFixedHeight(height);
+    columnWidget->setGeometry(column * metrics.columnPitch, 0,
+                              metrics.cardWidth, height);
 
     if (count == 0) {
       DropArea *emptyArea = new DropArea(
@@ -506,11 +726,13 @@ void MainWindow::refreshTableau() {
           },
           columnWidget);
 
-      emptyArea->setGeometry(0, 0, 88, 124);
+      emptyArea->setGeometry(0, 0, metrics.cardWidth, metrics.cardHeight);
 
-      emptyArea->setStyleSheet("background-color: rgba(10, 55, 34, 0.35);"
-                               "border: 2px dashed #b5d5bf;"
-                               "border-radius: 9px;");
+      emptyArea->setStyleSheet(QString("background-color: rgba(10, 55, 34, 0.35);"
+                                       "border: %1px dashed #b5d5bf;"
+                                       "border-radius: %2px;")
+                                   .arg(2 * metrics.borderPx)
+                                   .arg(metrics.radiusPx));
 
     } else {
 
@@ -519,7 +741,7 @@ void MainWindow::refreshTableau() {
       for (int position = count - 1; position >= 0; --position) {
         Card &card = board.getTableauCard(column, position);
 
-        int y = (count - 1 - position) * 30;
+        int y = BoardLayout::cardTop(offsets, faceDown, count - 1 - position);
 
         QString source;
 
@@ -535,7 +757,7 @@ void MainWindow::refreshTableau() {
             },
             columnWidget);
 
-        cardButton->setGeometry(0, y, 88, 124);
+        cardButton->setGeometry(0, y, metrics.cardWidth, metrics.cardHeight);
 
         bool selected =
             selectedColumn == column && selectedPosition == position;
@@ -548,7 +770,8 @@ void MainWindow::refreshTableau() {
       }
     }
 
-    tableauLayout->addWidget(columnWidget, 0, column);
+    // Columns are not managed by a layout, so they must be shown explicitly.
+    columnWidget->show();
   }
 }
 

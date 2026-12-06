@@ -11,6 +11,7 @@ add_executable(KlondikeGUI
     main.cpp
     MainWindow.h
     MainWindow.cpp
+    BoardLayout.h
     TerminalFrame.h
     TerminalFrame.cpp
     TerminalGeometry.h

@@ -4,18 +4,24 @@
 #include <QMainWindow>
 #include <QString>
 
+#include "BoardLayout.h"
 #include "GameBoard.h"
 #include "GameHistory.h"
 
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
+class QShowEvent;
+class QTimer;
 class QWidget;
-class QGridLayout;
 class TerminalFrame;
 
 class MainWindow : public QMainWindow {
 public:
   explicit MainWindow(QWidget *parent = nullptr);
+
+protected:
+  void showEvent(QShowEvent *event) override;
 
 private:
   GameBoard board;
@@ -28,10 +34,18 @@ private:
   QPushButton *drawOneButton = nullptr;
   QPushButton *drawThreeButton = nullptr;
 
+  QWidget *gameTable = nullptr;
+  QWidget *controlsBar = nullptr;
+  QHBoxLayout *controlsLayout = nullptr;
   QWidget *tableauWidget = nullptr;
-  QGridLayout *tableauLayout = nullptr;
   QLabel *statusLabel = nullptr;
   TerminalFrame *frame = nullptr;
+
+  QTimer *relayoutTimer = nullptr;
+  BoardLayout::Metrics metrics;
+  QString appliedTableStyle;
+  bool layoutApplied = false;
+  bool screenHooked = false;
 
   int drawCount = 1;
   int selectedColumn = -1;
@@ -39,6 +53,11 @@ private:
   bool wasteSelected = false;
 
   void buildInterface();
+  void scheduleLayout();
+  void applyLayout();
+  void updateMinimumSize();
+  QString tableStyleSheet() const;
+  QString statusStyleSheet() const;
   void refresh();
   void refreshTableau();
 

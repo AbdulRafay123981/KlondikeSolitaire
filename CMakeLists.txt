@@ -114,3 +114,10 @@ add_executable(CardLocationTest
 )
 target_include_directories(CardLocationTest PRIVATE include)
 add_test(NAME CardLocationConsistencyTest COMMAND CardLocationTest)
+
+
+add_executable(BoardLayoutTest
+    tests/board_layout_test.cpp
+)
+target_include_directories(BoardLayoutTest PRIVATE include)
+add_test(NAME BoardLayoutTest COMMAND BoardLayoutTest)

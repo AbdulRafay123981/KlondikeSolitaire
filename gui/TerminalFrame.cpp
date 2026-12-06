@@ -7,10 +7,15 @@
 #include <QPainter>
 #include <QResizeEvent>
 #include <QSize>
+#include <QTimer>
 
 namespace {
 
 const char *const BackgroundResource = ":/terminal/terminal_background.png";
+
+// While the window is being resized the background is rescaled with a cheap
+// filter; this long after the last resize it is rescaled smoothly.
+const int SmoothDelayMs = 80;
 
 // Average colour of the artwork's outer border, so the letterbox bars blend
 // into the picture.
@@ -32,6 +37,14 @@ QRect toPixelRect(const TerminalGeometry::Rect &rect) {
 TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
   host = new QWidget(this);
   host->setObjectName("terminalContentHost");
+
+  smoothTimer = new QTimer(this);
+  smoothTimer->setSingleShot(true);
+  smoothTimer->setInterval(SmoothDelayMs);
+  connect(smoothTimer, &QTimer::timeout, this, [this]() {
+    rebuildScaledBackground(Qt::SmoothTransformation);
+    update();
+  });
 
   if (!background.load(BackgroundResource)) {
     qWarning() << "TerminalFrame: could not load" << BackgroundResource
@@ -68,7 +81,7 @@ void TerminalFrame::recalculate() {
       TerminalGeometry::mapRect(TerminalGeometry::ContentRect, fit));
 }
 
-void TerminalFrame::rebuildScaledBackground() {
+void TerminalFrame::rebuildScaledBackground(Qt::TransformationMode mode) {
   if (background.isNull() || artArea.isEmpty()) {
     scaledBackground = QPixmap();
     return;
@@ -78,8 +91,7 @@ void TerminalFrame::rebuildScaledBackground() {
   const qreal ratio = devicePixelRatioF();
   const QSize target = artArea.size() * ratio;
 
-  scaledBackground =
-      background.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+  scaledBackground = background.scaled(target, Qt::IgnoreAspectRatio, mode);
   scaledBackground.setDevicePixelRatio(ratio);
   scaledForRatio = ratio;
 }
@@ -88,7 +100,20 @@ void TerminalFrame::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
 
   recalculate();
-  rebuildScaledBackground();
+
+  if (!background.isNull()) {
+    // The first picture is drawn smoothly. After that a cheap scaling keeps up
+    // with a resize drag, and a smooth one follows when the resizing stops.
+    const bool first = scaledBackground.isNull();
+
+    rebuildScaledBackground(first ? Qt::SmoothTransformation
+                                  : Qt::FastTransformation);
+
+    if (!first) {
+      smoothTimer->start();
+    }
+  }
+
   host->setGeometry(contentArea);
 }
 
@@ -103,7 +128,7 @@ void TerminalFrame::paintEvent(QPaintEvent *) {
   // The widget may have moved to a screen with a different pixel ratio.
   if (scaledBackground.isNull() ||
       !qFuzzyCompare(scaledForRatio, devicePixelRatioF())) {
-    rebuildScaledBackground();
+    rebuildScaledBackground(Qt::SmoothTransformation);
   }
 
   if (!scaledBackground.isNull()) {
