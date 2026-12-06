@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QLabel>
 #include <QDebug>
+#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QSize>
@@ -50,6 +51,12 @@ TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
   glassOverlay->setAttribute(Qt::WA_TranslucentBackground);
   glassOverlay->setStyleSheet("background: transparent; border: none;");
   glassOverlay->setScaledContents(false);
+
+  // Keep the reflection visible while letting the cards and felt show through
+  // more clearly. The PNG's own alpha still shapes the reflection.
+  auto *glassEffect = new QGraphicsOpacityEffect(glassOverlay);
+  glassEffect->setOpacity(0.82);
+  glassOverlay->setGraphicsEffect(glassEffect);
 
   if (!glassReflection.load(GlassOverlayResource)) {
     qWarning() << "TerminalFrame: could not load" << GlassOverlayResource
