@@ -72,8 +72,8 @@ protected:
       const QRectF r = rect().adjusted(1, 1, -1, -1);
       painter.setPen(QPen(QColor("#9bc9a8"), std::max(1, width() / 90)));
       painter.setBrush(QColor("#103d2b"));
-      painter.drawRoundedRect(r, std::max(3, width() * 0.07),
-                              std::max(3, width() * 0.07));
+      painter.drawRoundedRect(r, std::max<qreal>(3.0, width() * 0.07),
+                              std::max<qreal>(3.0, width() * 0.07));
       painter.setPen(QColor("#b9dfc2"));
       QFont f = painter.font();
       f.setPixelSize(std::max(9, width() / 5));
@@ -85,7 +85,7 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF r = rect().adjusted(1, 1, -1, -1);
-    const qreal radius = std::max(3, width() * 0.07);
+    const qreal radius = std::max<qreal>(3.0, width() * 0.07);
     QPainterPath clip;
     clip.addRoundedRect(r, radius, radius);
     painter.setClipPath(clip);
