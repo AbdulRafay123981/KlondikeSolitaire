@@ -3,6 +3,8 @@
 #include "TerminalGeometry.h"
 
 #include <QColor>
+#include <QGraphicsOpacityEffect>
+#include <QLabel>
 #include <QDebug>
 #include <QPainter>
 #include <QResizeEvent>
@@ -37,12 +39,27 @@ QRect toPixelRect(const TerminalGeometry::Rect &rect) {
 TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
   host = new QWidget(this);
   host->setObjectName("terminalContentHost");
+  host->setAttribute(Qt::WA_TranslucentBackground);
+  host->setAutoFillBackground(false);
+
+  // A second, translucent copy of the artwork sits above the game widgets.
+  // This recreates the CRT glass reflections without blocking mouse input.
+  glassOverlay = new QLabel(this);
+  glassOverlay->setObjectName("terminalGlassOverlay");
+  glassOverlay->setAttribute(Qt::WA_TransparentForMouseEvents);
+  glassOverlay->setAttribute(Qt::WA_TranslucentBackground);
+  glassOverlay->setStyleSheet("background: transparent; border: none;");
+  auto *glassEffect = new QGraphicsOpacityEffect(glassOverlay);
+  glassEffect->setOpacity(0.14);
+  glassOverlay->setGraphicsEffect(glassEffect);
+  glassOverlay->setScaledContents(false);
 
   smoothTimer = new QTimer(this);
   smoothTimer->setSingleShot(true);
   smoothTimer->setInterval(SmoothDelayMs);
   connect(smoothTimer, &QTimer::timeout, this, [this]() {
     rebuildScaledBackground(Qt::SmoothTransformation);
+    if (glassOverlay) glassOverlay->setPixmap(scaledBackground);
     update();
   });
 
@@ -60,6 +77,9 @@ TerminalFrame::TerminalFrame(QWidget *parent) : QWidget(parent) {
 
   recalculate();
   host->setGeometry(contentArea);
+  glassOverlay->setGeometry(artArea);
+  glassOverlay->setPixmap(scaledBackground);
+  glassOverlay->raise();
 }
 
 void TerminalFrame::recalculate() {
@@ -115,6 +135,9 @@ void TerminalFrame::resizeEvent(QResizeEvent *event) {
   }
 
   host->setGeometry(contentArea);
+  glassOverlay->setGeometry(artArea);
+  glassOverlay->setPixmap(scaledBackground);
+  glassOverlay->raise();
 }
 
 void TerminalFrame::paintEvent(QPaintEvent *) {
