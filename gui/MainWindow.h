@@ -29,6 +29,7 @@ private:
 
   QPushButton *stockButton = nullptr;
   QPushButton *wasteButton = nullptr;
+  QPushButton *wastePreviewButtons[2]{};
   QPushButton *foundationButtons[4]{};
 
   QPushButton *drawOneButton = nullptr;
