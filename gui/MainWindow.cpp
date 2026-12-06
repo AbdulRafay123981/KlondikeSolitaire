@@ -329,12 +329,14 @@ void MainWindow::buildInterface() {
     drawCount = 1;
     drawOneButton->setChecked(true);
     drawThreeButton->setChecked(false);
+    refresh();
   });
 
   connect(drawThreeButton, &QPushButton::clicked, this, [this]() {
     drawCount = 3;
     drawThreeButton->setChecked(true);
     drawOneButton->setChecked(false);
+    refresh();
   });
 
   // Stock, waste and foundations
@@ -495,14 +497,8 @@ void MainWindow::applyLayout() {
   };
 
   stockButton->setGeometry(pileRect(0));
-  const int wasteOffset = std::max(5, metrics.cardWidth / 5);
   const QRect wasteRect = pileRect(1);
-  const int visibleWaste = board.getWasteSize() == 0 ? 1 :
-      (drawCount == 3 ? std::min(3, board.getWasteSize()) : 1);
-  for (int i = 0; i < 2; ++i)
-    wastePreviewButtons[i]->setGeometry(wasteRect.translated(i * wasteOffset, 0));
-  wasteButton->setGeometry(
-      wasteRect.translated((visibleWaste - 1) * wasteOffset, 0));
+  wasteButton->setGeometry(wasteRect);
 
   for (int suit = 0; suit < 4; ++suit) {
     foundationButtons[suit]->setGeometry(pileRect(3 + suit));
@@ -538,21 +534,23 @@ QString MainWindow::tableStyleSheet() const {
         }
 
         QPushButton {
-            background-color: #e8e8e8;
-            color: #222222;
-            border: 1px solid #a4b5a9;
+            background-color: #123d2c;
+            color: #c5e3ce;
+            border: 1px solid #56876a;
             border-radius: %1px;
             padding: %2px %3px;
             font-size: %4px;
         }
 
         QPushButton:hover {
-            background-color: #ffffff;
+            background-color: #1b573b;
+            color: #effff2;
         }
 
         QPushButton:checked {
-            background-color: #d6eadc;
-            border: 2px solid #f4d35e;
+            background-color: #285d3d;
+            color: #f0f4c8;
+            border: 1px solid #d2bd69;
         }
 
         QLabel {
@@ -709,32 +707,44 @@ void MainWindow::refresh() {
                                    .arg(metrics.glyphFontPx));
   }
 
-  // Waste
-  if (board.getWasteSize() > 0) {
-    const int wasteSize = board.getWasteSize();
-    const int visible = drawCount == 3 ? std::min(3, wasteSize) : 1;
-    const int first = wasteSize - visible;
-    for (int i = 0; i < 2; ++i) {
-      const int stackIndex = first + i;
-      if (i < visible - 1) {
-        const Card &preview = board.getWasteCard(stackIndex);
-        wastePreviewButtons[i]->setText(cardText(preview));
-        wastePreviewButtons[i]->setStyleSheet(cardStyle(preview));
-        wastePreviewButtons[i]->show();
-      } else {
-        wastePreviewButtons[i]->hide();
-      }
+  // Waste. Recalculate the fan on every refresh: stock draws, undo/redo,
+  // and switching Draw 1/Draw 3 can all change the visible stack without a resize.
+  const QRect wasteRect(QPoint(BoardLayout::columnX(metrics, 1), metrics.pilesY),
+                        QSize(metrics.cardWidth, metrics.cardHeight));
+  const int wasteOffset = std::max(8, metrics.cardWidth / 4);
+  const int wasteSize = board.getWasteSize();
+  const int visible = wasteSize > 0 && drawCount == 3
+                          ? std::min(3, wasteSize)
+                          : (wasteSize > 0 ? 1 : 0);
+  for (int i = 0; i < 2; ++i) {
+    wastePreviewButtons[i]->setGeometry(
+        wasteRect.translated(i * wasteOffset, 0));
+    const int stackIndex = wasteSize - visible + i;
+    if (i < visible - 1) {
+      const Card &preview = board.getWasteCard(stackIndex);
+      wastePreviewButtons[i]->setText(cardText(preview));
+      wastePreviewButtons[i]->setStyleSheet(cardStyle(preview));
+      wastePreviewButtons[i]->show();
+      wastePreviewButtons[i]->raise();
+    } else {
+      wastePreviewButtons[i]->hide();
     }
+  }
+
+  if (wasteSize > 0) {
+    wasteButton->setGeometry(
+        wasteRect.translated((visible - 1) * wasteOffset, 0));
     Card *card = board.getWasteTop();
     wasteButton->setText(cardText(*card));
     wasteButton->setStyleSheet(cardStyle(*card, wasteSelected));
     wasteButton->show();
+    wasteButton->raise();
   } else {
-    for (auto *preview : wastePreviewButtons) preview->hide();
+    wasteButton->setGeometry(wasteRect);
     wasteButton->setText("Waste");
-    wasteButton->setStyleSheet(QString("background-color: #176b43;"
+    wasteButton->setStyleSheet(QString("background-color: #103d2b;"
                                        "color: #cce5d3;"
-                                       "border: %1px dashed #b5d5bf;"
+                                       "border: %1px dashed #8db99b;"
                                        "border-radius: %2px;"
                                        "font-size: %3px;"
                                        "padding: 0px;")
