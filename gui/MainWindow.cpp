@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
@@ -156,6 +157,12 @@ protected:
 
       mime->setText(source_);
       drag->setMimeData(mime);
+
+      // QPushButton's default drag has no visual representation. Capture this
+      // card after its custom paintEvent so the actual card follows the cursor.
+      const QPixmap cardPixmap = grab();
+      drag->setPixmap(cardPixmap);
+      drag->setHotSpot(pressPosition_);
 
       drag->exec(Qt::MoveAction);
       return;
