@@ -62,7 +62,11 @@ public:
 protected:
   void paintEvent(QPaintEvent *) override {
     const QString label = text();
-    if (label != "◆" && !label.contains('\n')) {
+    const QStringList candidate = label.split('\n');
+    const bool cardFace = candidate.size() == 2 &&
+        (candidate[1] == "♥" || candidate[1] == "♦" ||
+         candidate[1] == "♠" || candidate[1] == "♣");
+    if (label != "◆" && !cardFace) {
       QPainter painter(this);
       painter.setRenderHint(QPainter::Antialiasing);
       const QRectF r = rect().adjusted(1, 1, -1, -1);
@@ -493,9 +497,12 @@ void MainWindow::applyLayout() {
   stockButton->setGeometry(pileRect(0));
   const int wasteOffset = std::max(5, metrics.cardWidth / 5);
   const QRect wasteRect = pileRect(1);
+  const int visibleWaste = board.getWasteSize() == 0 ? 1 :
+      (drawCount == 3 ? std::min(3, board.getWasteSize()) : 1);
   for (int i = 0; i < 2; ++i)
     wastePreviewButtons[i]->setGeometry(wasteRect.translated(i * wasteOffset, 0));
-  wasteButton->setGeometry(wasteRect.translated(2 * wasteOffset, 0));
+  wasteButton->setGeometry(
+      wasteRect.translated((visibleWaste - 1) * wasteOffset, 0));
 
   for (int suit = 0; suit < 4; ++suit) {
     foundationButtons[suit]->setGeometry(pileRect(3 + suit));
