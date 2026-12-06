@@ -713,9 +713,9 @@ QString MainWindow::cardStyle(const Card &card, bool selected) const {
 
   if (!card.isFaceUp()) {
     return "QPushButton {"
-           "background-color: #244f91;"
+           "background-color: #183b2b;"
            "background-image: repeating-linear-gradient("
-           "45deg, #244f91, #244f91 7px, #315f9f 7px, #315f9f 10px);"
+           "45deg, #183b2b, #183b2b 7px, #28533a 7px, #28533a 10px);"
            "color: white;"
            "border: " +
            border +
@@ -764,9 +764,11 @@ void MainWindow::refresh() {
   if (board.getStockSize() > 0) {
     stockButton->setText("◆\n" + QString::number(board.getStockSize()));
 
-    stockButton->setStyleSheet(QString("background-color: #244f91;"
-                                       "color: white;"
-                                       "border: %1px solid #dce8f8;"
+    stockButton->setStyleSheet(QString("background-color: #183b2b;"
+                                       "background-image: repeating-linear-gradient("
+                                       "45deg, #183b2b, #183b2b 7px, #28533a 7px, #28533a 10px);"
+                                       "color: #e1edcf;"
+                                       "border: %1px solid #9dbb8b;"
                                        "border-radius: %2px;"
                                        "font-size: %3px;"
                                        "font-weight: bold;"
