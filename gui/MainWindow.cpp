@@ -16,6 +16,8 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPalette>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScreen>
@@ -58,6 +60,76 @@ public:
   }
 
 protected:
+  void paintEvent(QPaintEvent *) override {
+    const QString label = text();
+    if (label != "◆" && !label.contains('\n')) {
+      QPainter painter(this);
+      painter.setRenderHint(QPainter::Antialiasing);
+      const QRectF r = rect().adjusted(1, 1, -1, -1);
+      painter.setPen(QPen(QColor("#9bc9a8"), std::max(1, width() / 90)));
+      painter.setBrush(QColor("#103d2b"));
+      painter.drawRoundedRect(r, std::max(3, width() * 0.07),
+                              std::max(3, width() * 0.07));
+      painter.setPen(QColor("#b9dfc2"));
+      QFont f = painter.font();
+      f.setPixelSize(std::max(9, width() / 5));
+      f.setBold(true);
+      painter.setFont(f);
+      painter.drawText(r, Qt::AlignCenter, label);
+      return;
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF r = rect().adjusted(1, 1, -1, -1);
+    const qreal radius = std::max(3, width() * 0.07);
+    QPainterPath clip;
+    clip.addRoundedRect(r, radius, radius);
+    painter.setClipPath(clip);
+    if (label == "◆") {
+      painter.fillRect(r, QColor("#092b20"));
+      painter.setPen(QPen(QColor("#1c6244"), std::max(1, width() / 24)));
+      const int step = std::max(8, width() / 4);
+      for (int x = -height(); x < width() + height(); x += step)
+        painter.drawLine(x, 0, x + height(), height());
+      painter.setPen(QPen(QColor("#8bc69b"), std::max(1, width() / 70)));
+      painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), radius, radius);
+      return;
+    }
+    const QStringList parts = label.split('\n');
+    const QString rank = parts.value(0);
+    const QString suit = parts.value(1);
+    const bool red = suit == "♥" || suit == "♦";
+    const QColor ink = red ? QColor("#b52f43") : QColor("#153c2c");
+    painter.fillRect(r, QColor("#dcebdc"));
+    painter.setPen(QPen(QColor("#315b43"), std::max(1, width() / 90)));
+    painter.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius);
+    const int cornerFont = std::max(9, width() / 5);
+    QFont corner = painter.font();
+    corner.setPixelSize(cornerFont);
+    corner.setBold(true);
+    painter.setFont(corner);
+    painter.setPen(ink);
+    const int margin = std::max(3, width() / 14);
+    const int cornerHeight = std::max(cornerFont + 2, height() / 5);
+    painter.drawText(QRectF(margin, margin, width() / 3.0, cornerHeight),
+                     Qt::AlignLeft | Qt::AlignTop, rank);
+    painter.drawText(QRectF(margin, margin + cornerFont, width() / 3.0, cornerHeight),
+                     Qt::AlignLeft | Qt::AlignTop, suit);
+    painter.save();
+    painter.translate(width(), height());
+    painter.rotate(180);
+    painter.drawText(QRectF(margin, margin, width() / 3.0, cornerHeight),
+                     Qt::AlignLeft | Qt::AlignTop, rank);
+    painter.drawText(QRectF(margin, margin + cornerFont, width() / 3.0, cornerHeight),
+                     Qt::AlignLeft | Qt::AlignTop, suit);
+    painter.restore();
+    QFont large = painter.font();
+    large.setPixelSize(std::max(15, static_cast<int>(height() * 0.34)));
+    large.setBold(false);
+    painter.setFont(large);
+    painter.drawText(r, Qt::AlignCenter, suit);
+  }
+
   void mousePressEvent(QMouseEvent *event) override {
     dragged_ = false;
 
@@ -263,6 +335,11 @@ void MainWindow::buildInterface() {
 
   // Stock, waste and foundations
   stockButton = new QPushButton(central);
+  for (int i = 0; i < 2; ++i) {
+    wastePreviewButtons[i] = new CardButton("", "", {}, central);
+    wastePreviewButtons[i]->setAttribute(Qt::WA_TransparentForMouseEvents);
+  }
+
   wasteButton = new CardButton(
       "", "waste",
       [this](const QString &source) { handleTableauDrop(source, -1); },
@@ -414,7 +491,11 @@ void MainWindow::applyLayout() {
   };
 
   stockButton->setGeometry(pileRect(0));
-  wasteButton->setGeometry(pileRect(1));
+  const int wasteOffset = std::max(5, metrics.cardWidth / 5);
+  const QRect wasteRect = pileRect(1);
+  for (int i = 0; i < 2; ++i)
+    wastePreviewButtons[i]->setGeometry(wasteRect.translated(i * wasteOffset, 0));
+  wasteButton->setGeometry(wasteRect.translated(2 * wasteOffset, 0));
 
   for (int suit = 0; suit < 4; ++suit) {
     foundationButtons[suit]->setGeometry(pileRect(3 + suit));
@@ -623,11 +704,26 @@ void MainWindow::refresh() {
 
   // Waste
   if (board.getWasteSize() > 0) {
+    const int wasteSize = board.getWasteSize();
+    const int visible = drawCount == 3 ? std::min(3, wasteSize) : 1;
+    const int first = wasteSize - visible;
+    for (int i = 0; i < 2; ++i) {
+      const int stackIndex = first + i;
+      if (i < visible - 1) {
+        const Card &preview = board.getWasteCard(stackIndex);
+        wastePreviewButtons[i]->setText(cardText(preview));
+        wastePreviewButtons[i]->setStyleSheet(cardStyle(preview));
+        wastePreviewButtons[i]->show();
+      } else {
+        wastePreviewButtons[i]->hide();
+      }
+    }
     Card *card = board.getWasteTop();
-
     wasteButton->setText(cardText(*card));
     wasteButton->setStyleSheet(cardStyle(*card, wasteSelected));
+    wasteButton->show();
   } else {
+    for (auto *preview : wastePreviewButtons) preview->hide();
     wasteButton->setText("Waste");
     wasteButton->setStyleSheet(QString("background-color: #176b43;"
                                        "color: #cce5d3;"
