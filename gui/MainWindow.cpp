@@ -602,9 +602,8 @@ void MainWindow::applyLayout() {
 QString MainWindow::tableStyleSheet() const {
   return QString(R"(
         QWidget#gameTable {
-            background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                stop:0 #071912, stop:0.48 #10291e, stop:1 #081b15);
-            border: 1px solid #34513a;
+            background-color: transparent;
+            border: none;
         }
 
         QPushButton {
