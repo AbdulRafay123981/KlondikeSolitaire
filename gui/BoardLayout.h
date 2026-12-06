@@ -29,12 +29,13 @@ constexpr double CardAspect = 1.40;       // card height / card width
 constexpr double ColumnGapRatio = 0.16;   // gap between columns / card width
 constexpr double SideMarginRatio = 0.02;  // of content width
 constexpr double VerticalMarginRatio = 0.02; // of content height
-constexpr double RowGapRatio = 0.08;      // between rows / card height
+constexpr double RowGapRatio = 0.06;      // between rows / card height
+constexpr double CardScaleFactor = 0.90;  // leave more breathing room in the CRT
 
 // Text and controls.
 constexpr double FontRatio = 0.12;        // control font / card height
 constexpr int MinFontPx = 11;             // controls are never smaller
-constexpr double ControlsHeightFactor = 2.3; // controls row height / font
+constexpr double ControlsHeightFactor = 2.0; // controls row height / font
 constexpr double StatusHeightFactor = 2.0;   // status row height / font
 
 // Vertical distance between the tops of overlapping cards, as a fraction of
@@ -209,7 +210,12 @@ inline Metrics computeMetrics(int contentWidth, int contentHeight) {
   int chosen = MinCardWidth;
   bool fits = false;
 
-  for (int width = widest; width >= MinCardWidth; --width) {
+  for (int candidate = widest; candidate >= MinCardWidth; --candidate) {
+    // Deliberately use cards a little smaller than the absolute maximum fit.
+    // The recovered space improves the long-tableau view and keeps the top
+    // controls from dominating the CRT.
+    const int width =
+        std::max(MinCardWidth, roundInt(candidate * CardScaleFactor));
     const detail::Derived d = derive(width, contentWidth, contentHeight);
 
     if (d.verticalNeed <= contentHeight && d.horizontalNeed <= contentWidth) {
